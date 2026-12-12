@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0f1115">
-<title>HIIT Timer</title>
+<title>HIIT Workout Timer</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -68,21 +68,24 @@
   .progress div { height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
 
   .controls { width: 100%; max-width: 480px; display: flex; align-items: center;
-    justify-content: center; gap: 22px; margin-top: 12px; }
-  button { border: 0; color: var(--text); background: var(--panel); font: inherit; cursor: pointer;
-    border-radius: 50%; display: grid; place-items: center; }
+    justify-content: center; gap: clamp(8px, 3vw, 22px); margin-top: 12px; }
+  button { -webkit-appearance: none; appearance: none; border: 0; padding: 0; margin: 0;
+    color: var(--text); background: var(--panel); font: inherit; line-height: 0; cursor: pointer;
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    flex: 0 0 auto; aspect-ratio: 1 / 1; }
   button:active { transform: scale(.95); }
-  button svg { width: 26px; height: 26px; fill: currentColor; }
-  .small { width: 58px; height: 58px; }
-  #play { width: 92px; height: 92px; background: var(--accent); color: #fff; transition: background .3s; }
-  #play svg { width: 40px; height: 40px; }
+  button svg { display: block; flex: none; width: 24px; height: 24px; fill: currentColor; }
+  .small { width: clamp(46px, 13vw, 58px); height: clamp(46px, 13vw, 58px); }
+  #play { width: clamp(72px, 20vw, 92px); height: clamp(72px, 20vw, 92px);
+    background: var(--accent); color: #fff; transition: background .3s; }
+  #play svg { width: 36px; height: 36px; }
   button:disabled { opacity: .35; }
 </style>
 </head>
 <body class="prep">
 
 <header>
-  <span>HIIT Timer</span>
+  <span>HIIT Workout Timer</span>
   <select id="voiceSelect" aria-label="Voice"></select>
   <span id="wake">Screen lock</span>
 </header>
@@ -186,8 +189,10 @@
     try { if (navigator.audioSession) navigator.audioSession.type = "transient"; } catch (e) {}
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
     if (ctx.state === "suspended") ctx.resume();
-    // iOS: speech must be primed from a user gesture.
-    if ("speechSynthesis" in window) {
+    decodeClips();
+    // iOS: browser speech must be primed from a user gesture. Skipped when recorded clips
+    // exist, because touching speechSynthesis at all stops music from other apps.
+    if (!clipsAvailable && "speechSynthesis" in window) {
       const u = new SpeechSynthesisUtterance(" ");
       u.volume = 0;
       speechSynthesis.speak(u);
@@ -212,7 +217,75 @@
   const restBeep = () => { beep(660, 200); setTimeout(() => beep(440, 300), 220); };
   const doneBeep = () => [0, 180, 360].forEach((d, i) => setTimeout(() => beep(660 + i * 220, 260), d));
 
-  // ---------- SPEECH ----------
+  // ---------- RECORDED VOICE CLIPS ----------
+  // Clips play through Web Audio like the beeps, so they duck music instead of stopping it.
+  // Generate them with make-voice-clips.sh and put them in an "audio" folder next to this page.
+  const NUM = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+  const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const PHRASES = { prep: `Get ready. First up, ${EXERCISES[0]}.`, done: "Workout complete. Great job." };
+  EXERCISES.forEach(ex => {
+    PHRASES[`rest-${slug(ex)}`] = `Rest. Next up, ${ex}.`;
+    PHRASES[`in-${slug(ex)}`] = `${ex} in`;
+  });
+  for (let r = 2; r <= ROUNDS; r++) {
+    PHRASES[`round-${r}`] = `Rest. Round ${NUM[r] || r} next, starting with ${EXERCISES[0]}.`;
+  }
+
+  let pagePath = location.pathname;
+  if (!pagePath.endsWith("/") && !/\.[a-z0-9]+$/i.test(pagePath)) pagePath += "/";
+  const CLIP_BASE = new URL("audio/", location.origin + pagePath).href;
+
+  const clipData = {};      // key -> ArrayBuffer (fetched on load)
+  const clipBuffers = {};   // key -> AudioBuffer (decoded after first tap)
+  let clipsAvailable = false;
+  let currentClip = null;
+
+  Promise.all(Object.keys(PHRASES).map(key =>
+    fetch(`${CLIP_BASE}${key}.m4a`)
+      .then(r => (r.ok ? r.arrayBuffer() : null))
+      .then(buf => { if (buf && buf.byteLength) { clipData[key] = buf; clipsAvailable = true; } })
+      .catch(() => {})
+  )).then(() => {
+    if (clipsAvailable) {
+      el.voiceSelect.style.display = "none";
+      if (ctx) decodeClips();
+    }
+  });
+
+  function decodeClips() {
+    if (!ctx) return;
+    Object.keys(clipData).forEach(key => {
+      const buf = clipData[key];
+      delete clipData[key];
+      new Promise((res, rej) => ctx.decodeAudioData(buf, res, rej))
+        .then(ab => { clipBuffers[key] = ab; })
+        .catch(() => {});
+    });
+  }
+
+  function playClip(key) {
+    const buf = clipBuffers[key];
+    if (!buf || !ctx) return;
+    if (currentClip) { try { currentClip.stop(); } catch (e) {} }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start();
+    currentClip = src;
+  }
+
+  // Use a clip if the folder exists; otherwise fall back to browser speech.
+  function speak(key) {
+    if (!voiceOn) return;
+    if (clipsAvailable) playClip(key);
+    else say(PHRASES[key]);
+  }
+  function stopVoice() {
+    if (currentClip) { try { currentClip.stop(); } catch (e) {} currentClip = null; }
+    if (!clipsAvailable && "speechSynthesis" in window) speechSynthesis.cancel();
+  }
+
+  // ---------- BROWSER SPEECH (fallback) ----------
   // Novelty / robotic system voices to skip.
   const BAD_VOICES = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|junior|ralph|fred|kathy|eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley/i;
   let voices = [];
@@ -231,7 +304,7 @@
   }
 
   function loadVoices() {
-    if (!("speechSynthesis" in window)) return;
+    if (clipsAvailable || !("speechSynthesis" in window)) return;
     voices = speechSynthesis.getVoices()
       .filter(v => /^en/i.test(v.lang) && !BAD_VOICES.test(v.name))
       .sort((a, b) => scoreVoice(b) - scoreVoice(a));
@@ -289,15 +362,13 @@
     } else if (seg.type === "rest") {
       restBeep();
       const newRound = seg.step === 1;
-      setTimeout(() => say(newRound
-        ? `Rest. Round ${seg.round} next, starting with ${seg.ex}.`
-        : `Rest. Next up, ${seg.ex}.`), 600);
+      setTimeout(() => speak(newRound ? `round-${seg.round}` : `rest-${slug(seg.ex)}`), 600);
     } else if (seg.type === "prep") {
-      say(`Get ready. First up, ${seg.ex}.`);
+      speak("prep");
     }
   }
   function cueSecond(seg, secLeft) {
-    if (secLeft === ANNOUNCE_AT && seg.type !== "work") say(`${seg.ex} in`);
+    if (secLeft === ANNOUNCE_AT && seg.type !== "work") speak(`in-${slug(seg.ex)}`);
     if (secLeft >= 1 && secLeft <= COUNTDOWN) countBeep();
   }
 
@@ -391,7 +462,7 @@
     running = false;
     remainingMs = Math.max(0, endAt - performance.now());
     clearInterval(tickTimer);
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    stopVoice();
     render();
   }
 
@@ -400,7 +471,7 @@
     finished = true;
     clearInterval(tickTimer);
     doneBeep();
-    say("Workout complete. Great job.");
+    speak("done");
     releaseWake();
     render();
   }
@@ -408,7 +479,7 @@
   function resetAll() {
     clearInterval(tickTimer);
     running = false; started = false; finished = false;
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    stopVoice();
     loadSegment(0, false);
     render();
   }
@@ -431,7 +502,7 @@
   el.skip.addEventListener("click", () => { unlockAudio(); jump(1); });
   el.voice.addEventListener("click", () => {
     voiceOn = !voiceOn;
-    if (!voiceOn && "speechSynthesis" in window) speechSynthesis.cancel();
+    if (!voiceOn) stopVoice();
     render();
   });
   document.addEventListener("keydown", e => {
