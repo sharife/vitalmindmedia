@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f1115">
+<title>HIIT Timer</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #181b22;
+    --text: #f2f3f5;
+    --muted: #8b90a0;
+    --work: #ff5a36;
+    --rest: #2ec4a6;
+    --prep: #4d8dff;
+    --done: #b38cff;
+    --accent: var(--prep);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom)); }
+  body.work { --accent: var(--work); }
+  body.rest { --accent: var(--rest); }
+  body.prep { --accent: var(--prep); }
+  body.done { --accent: var(--done); }
+
+  header { width: 100%; max-width: 480px; display: flex; justify-content: space-between;
+    align-items: center; font-size: 14px; color: var(--muted); }
+  #voiceSelect { max-width: 42%; background: var(--panel); color: var(--muted); border: 0;
+    border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
+  #voiceSelect:empty { display: none; }
+  #wake { display: inline-flex; align-items: center; gap: 6px; }
+  #wake::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #555; }
+  #wake.on::before { background: #3ddc84; }
+
+  main { flex: 1; width: 100%; max-width: 480px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px; }
+
+  #phase { font-size: 15px; font-weight: 700; letter-spacing: .18em; text-transform: uppercase;
+    color: var(--accent); }
+  #exercise { font-size: clamp(30px, 9vw, 44px); font-weight: 800; text-align: center;
+    line-height: 1.1; min-height: 1.1em; text-transform: capitalize; }
+
+  .ring { position: relative; width: min(72vw, 300px); aspect-ratio: 1; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 10; }
+  .ring .track { stroke: #262a33; }
+  .ring .bar { stroke: var(--accent); stroke-linecap: round; transition: stroke .3s; }
+  #time { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: clamp(64px, 22vw, 104px); font-weight: 800; font-variant-numeric: tabular-nums; }
+
+  #next { font-size: 17px; color: var(--muted); text-align: center; min-height: 1.3em; }
+  #next b { color: var(--text); text-transform: capitalize; }
+
+  .meta { display: flex; gap: 10px; width: 100%; }
+  .meta div { flex: 1; background: var(--panel); border-radius: 12px; padding: 10px; text-align: center; }
+  .meta small { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase;
+    letter-spacing: .1em; margin-bottom: 2px; }
+  .meta span { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .progress { width: 100%; height: 6px; background: #262a33; border-radius: 3px; overflow: hidden; }
+  .progress div { height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
+
+  .controls { width: 100%; max-width: 480px; display: flex; align-items: center;
+    justify-content: center; gap: 22px; margin-top: 12px; }
+  button { border: 0; color: var(--text); background: var(--panel); font: inherit; cursor: pointer;
+    border-radius: 50%; display: grid; place-items: center; }
+  button:active { transform: scale(.95); }
+  button svg { width: 26px; height: 26px; fill: currentColor; }
+  .small { width: 58px; height: 58px; }
+  #play { width: 92px; height: 92px; background: var(--accent); color: #fff; transition: background .3s; }
+  #play svg { width: 40px; height: 40px; }
+  button:disabled { opacity: .35; }
+</style>
+</head>
+<body class="prep">
+
+<header>
+  <span>HIIT Timer</span>
+  <select id="voiceSelect" aria-label="Voice"></select>
+  <span id="wake">Screen lock</span>
+</header>
+
+<main>
+  <div id="phase">Ready</div>
+  <div id="exercise">Tap play to start</div>
+
+  <div class="ring">
+    <svg viewBox="0 0 120 120">
+      <circle class="track" cx="60" cy="60" r="52"/>
+      <circle class="bar" id="bar" cx="60" cy="60" r="52"/>
+    </svg>
+    <div id="time">0:00</div>
+  </div>
+
+  <div id="next"></div>
+
+  <div class="meta">
+    <div><small>Round</small><span id="round">–</span></div>
+    <div><small>Step</small><span id="step">–</span></div>
+    <div><small>Remaining</small><span id="total">–</span></div>
+  </div>
+  <div class="progress"><div id="progress"></div></div>
+</main>
+
+<div class="controls">
+  <button class="small" id="reset" aria-label="Reset">
+    <svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>
+  </button>
+  <button class="small" id="prev" aria-label="Previous">
+    <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12 18 18V6z"/></svg>
+  </button>
+  <button id="play" aria-label="Play">
+    <svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg>
+  </button>
+  <button class="small" id="skip" aria-label="Next">
+    <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+  </button>
+  <button class="small" id="voice" aria-label="Toggle voice">
+    <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>
+  </button>
+</div>
+
+<script>
+(() => {
+  // ---------- CONFIG ----------
+  const EXERCISES = ["jumping jacks", "burpees", "jogging", "mountain climbers", "plank"];
+  const ROUNDS = 3;
+  const WORK = 40;          // seconds
+  const REST = 20;          // seconds
+  const PREP = 10;          // lead-in before the first exercise
+  const COUNTDOWN = 5;      // beeps in the last N seconds of every segment
+  const ANNOUNCE_AT = 7;   // seconds left in rest/prep when the next exercise is announced
+
+  // ---------- BUILD SEGMENTS ----------
+  const segments = [];
+  segments.push({ type: "prep", dur: PREP, ex: EXERCISES[0], round: 1, step: 1 });
+  for (let r = 1; r <= ROUNDS; r++) {
+    EXERCISES.forEach((ex, i) => {
+      segments.push({ type: "work", dur: WORK, ex, round: r, step: i + 1 });
+      const last = r === ROUNDS && i === EXERCISES.length - 1;
+      if (!last) {
+        const nextIdx = (i + 1) % EXERCISES.length;
+        const nextRound = nextIdx === 0 ? r + 1 : r;
+        segments.push({ type: "rest", dur: REST, ex: EXERCISES[nextIdx], round: nextRound, step: nextIdx + 1 });
+      }
+    });
+  }
+  const TOTAL = segments.reduce((s, x) => s + x.dur, 0);
+
+  // ---------- STATE ----------
+  let idx = 0;
+  let remainingMs = segments[0].dur * 1000;
+  let endAt = 0;
+  let running = false;
+  let started = false;
+  let finished = false;
+  let lastSec = null;
+  let voiceOn = true;
+  let tickTimer = null;
+
+  // ---------- DOM ----------
+  const $ = id => document.getElementById(id);
+  const el = {
+    phase: $("phase"), exercise: $("exercise"), time: $("time"), next: $("next"),
+    round: $("round"), step: $("step"), total: $("total"), progress: $("progress"),
+    bar: $("bar"), play: $("play"), playIcon: $("playIcon"), wake: $("wake"),
+    voice: $("voice"), prev: $("prev"), skip: $("skip"), reset: $("reset"),
+    voiceSelect: $("voiceSelect"),
+  };
+  const CIRC = 2 * Math.PI * 52;
+  el.bar.style.strokeDasharray = CIRC;
+
+  const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+  // ---------- AUDIO (Web Audio beeps) ----------
+  let ctx = null;
+  function unlockAudio() {
+    // Let beeps mix with/duck music instead of stopping it (Safari 17+).
+    try { if (navigator.audioSession) navigator.audioSession.type = "transient"; } catch (e) {}
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === "suspended") ctx.resume();
+    // iOS: speech must be primed from a user gesture.
+    if ("speechSynthesis" in window) {
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      speechSynthesis.speak(u);
+    }
+  }
+  function beep(freq = 880, ms = 150, vol = 0.5) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = "sine";
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000);
+    o.connect(g).connect(ctx.destination);
+    o.start(t);
+    o.stop(t + ms / 1000 + 0.05);
+  }
+  const countBeep = () => beep(880, 140);
+  const goBeep = () => beep(1320, 450, 0.6);
+  const restBeep = () => { beep(660, 200); setTimeout(() => beep(440, 300), 220); };
+  const doneBeep = () => [0, 180, 360].forEach((d, i) => setTimeout(() => beep(660 + i * 220, 260), d));
+
+  // ---------- SPEECH ----------
+  // Novelty / robotic system voices to skip.
+  const BAD_VOICES = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|junior|ralph|fred|kathy|eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley/i;
+  let voices = [];
+  let chosenVoice = null;
+
+  function scoreVoice(v) {
+    let s = 0;
+    if (/premium/i.test(v.name)) s += 50;
+    if (/enhanced|natural|neural/i.test(v.name)) s += 40;
+    if (/google/i.test(v.name)) s += 25;
+    if (/siri/i.test(v.name)) s += 20;
+    if (/^en[-_]US/i.test(v.lang)) s += 10;
+    if (/ava|samantha|allison|susan|zoe|evan|nathan|aria|jenny|guy/i.test(v.name)) s += 5;
+    if (v.localService) s += 2; // no network lag mid-workout
+    return s;
+  }
+
+  function loadVoices() {
+    if (!("speechSynthesis" in window)) return;
+    voices = speechSynthesis.getVoices()
+      .filter(v => /^en/i.test(v.lang) && !BAD_VOICES.test(v.name))
+      .sort((a, b) => scoreVoice(b) - scoreVoice(a));
+    if (!voices.length) return;
+
+    let saved = null;
+    try { saved = localStorage.getItem("hiitVoice"); } catch (e) {}
+    chosenVoice = voices.find(v => v.name === saved) || voices[0];
+
+    el.voiceSelect.innerHTML = voices
+      .map(v => `<option value="${v.name}">${v.name.replace(/\s*\(.*?English.*?\)/, "")} · ${v.lang}</option>`)
+      .join("");
+    el.voiceSelect.value = chosenVoice.name;
+  }
+
+  function say(text) {
+    if (!voiceOn || !("speechSynthesis" in window)) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    if (chosenVoice) { u.voice = chosenVoice; u.lang = chosenVoice.lang; } else { u.lang = "en-US"; }
+    u.rate = 1.0;
+    u.pitch = 1.0;
+    speechSynthesis.speak(u);
+  }
+
+  // ---------- WAKE LOCK ----------
+  let wakeLock = null;
+  async function requestWake() {
+    if (!("wakeLock" in navigator)) { el.wake.textContent = "Wake lock unsupported"; return; }
+    try {
+      wakeLock = await navigator.wakeLock.request("screen");
+      el.wake.classList.add("on");
+      el.wake.textContent = "Screen awake";
+      wakeLock.addEventListener("release", () => {
+        el.wake.classList.remove("on");
+        el.wake.textContent = "Screen lock";
+      });
+    } catch (e) {
+      el.wake.textContent = "Wake lock blocked";
+    }
+  }
+  function releaseWake() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
+  document.addEventListener("visibilitychange", () => {
+    // The lock is dropped automatically when the tab is hidden; re-acquire on return.
+    if (document.visibilityState === "visible" && started && !finished) {
+      requestWake();
+      if (ctx && ctx.state === "suspended") ctx.resume();
+    }
+  });
+
+  // ---------- CUES ----------
+  function cueSegmentStart(seg) {
+    if (seg.type === "work") {
+      goBeep();
+    } else if (seg.type === "rest") {
+      restBeep();
+      const newRound = seg.step === 1;
+      setTimeout(() => say(newRound
+        ? `Rest. Round ${seg.round} next, starting with ${seg.ex}.`
+        : `Rest. Next up, ${seg.ex}.`), 600);
+    } else if (seg.type === "prep") {
+      say(`Get ready. First up, ${seg.ex}.`);
+    }
+  }
+  function cueSecond(seg, secLeft) {
+    if (secLeft === ANNOUNCE_AT && seg.type !== "work") say(`${seg.ex} in`);
+    if (secLeft >= 1 && secLeft <= COUNTDOWN) countBeep();
+  }
+
+  // ---------- RENDER ----------
+  function render() {
+    const seg = segments[idx];
+    const secLeft = finished ? 0 : Math.ceil(remainingMs / 1000);
+    document.body.className = finished ? "done" : seg.type;
+
+    if (finished) {
+      el.phase.textContent = "Complete";
+      el.exercise.textContent = "Nice work!";
+      el.next.textContent = "";
+    } else if (seg.type === "work") {
+      el.phase.textContent = "Work";
+      el.exercise.textContent = seg.ex;
+      const n = segments[idx + 2];
+      el.next.innerHTML = n ? `Next: <b>${n.ex}</b>` : "Last one!";
+    } else {
+      el.phase.textContent = seg.type === "prep" ? (started ? "Get ready" : "Ready") : "Rest";
+      el.exercise.textContent = started || seg.type !== "prep" ? seg.ex : "Tap play to start";
+      el.next.innerHTML = started || seg.type !== "prep" ? `Up next` : `${ROUNDS} rounds · ${EXERCISES.length} exercises`;
+    }
+
+    el.time.textContent = fmt(secLeft);
+    const frac = finished ? 0 : remainingMs / (seg.dur * 1000);
+    el.bar.style.strokeDashoffset = CIRC * (1 - frac);
+
+    el.round.textContent = finished ? `${ROUNDS}/${ROUNDS}` : `${seg.round}/${ROUNDS}`;
+    el.step.textContent = finished ? `${EXERCISES.length}/${EXERCISES.length}` : `${seg.step}/${EXERCISES.length}`;
+
+    const elapsedBefore = segments.slice(0, idx).reduce((s, x) => s + x.dur, 0);
+    const elapsed = finished ? TOTAL : elapsedBefore + (seg.dur - remainingMs / 1000);
+    el.total.textContent = fmt(Math.max(0, Math.ceil(TOTAL - elapsed)));
+    el.progress.style.width = `${(elapsed / TOTAL) * 100}%`;
+
+    el.playIcon.innerHTML = running
+      ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
+      : '<path d="M8 5v14l11-7z"/>';
+    el.play.setAttribute("aria-label", running ? "Pause" : "Play");
+    el.voice.style.opacity = voiceOn ? 1 : 0.4;
+  }
+
+  // ---------- ENGINE ----------
+  function loadSegment(i, announce = true) {
+    idx = i;
+    remainingMs = segments[idx].dur * 1000;
+    endAt = performance.now() + remainingMs;
+    lastSec = segments[idx].dur;
+    if (announce && running) cueSegmentStart(segments[idx]);
+  }
+
+  function tick() {
+    if (!running) return;
+    remainingMs = Math.max(0, endAt - performance.now());
+    const seg = segments[idx];
+    const secLeft = Math.ceil(remainingMs / 1000);
+    if (secLeft !== lastSec) {
+      // fire cues for every whole second crossed (handles brief stalls)
+      for (let s = lastSec - 1; s >= secLeft; s--) cueSecond(seg, s);
+      lastSec = secLeft;
+    }
+    if (remainingMs <= 0) {
+      if (idx + 1 < segments.length) {
+        loadSegment(idx + 1);
+      } else {
+        finish();
+        return;
+      }
+    }
+    render();
+  }
+
+  function play() {
+    unlockAudio();
+    requestWake();
+    if (finished) resetAll();
+    running = true;
+    endAt = performance.now() + remainingMs;
+    if (!started) {
+      started = true;
+      lastSec = segments[0].dur;
+      cueSegmentStart(segments[0]);
+    }
+    clearInterval(tickTimer);
+    tickTimer = setInterval(tick, 100);
+    render();
+  }
+
+  function pause() {
+    running = false;
+    remainingMs = Math.max(0, endAt - performance.now());
+    clearInterval(tickTimer);
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    render();
+  }
+
+  function finish() {
+    running = false;
+    finished = true;
+    clearInterval(tickTimer);
+    doneBeep();
+    say("Workout complete. Great job.");
+    releaseWake();
+    render();
+  }
+
+  function resetAll() {
+    clearInterval(tickTimer);
+    running = false; started = false; finished = false;
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    loadSegment(0, false);
+    render();
+  }
+
+  function jump(delta) {
+    if (finished) return;
+    const target = idx + delta;
+    if (target < 0) { loadSegment(0, false); render(); return; }
+    if (target >= segments.length) { finish(); return; }
+    if (!started) started = true;
+    loadSegment(target);
+    if (!running) remainingMs = segments[idx].dur * 1000;
+    render();
+  }
+
+  // ---------- EVENTS ----------
+  el.play.addEventListener("click", () => (running ? pause() : play()));
+  el.reset.addEventListener("click", () => { resetAll(); releaseWake(); });
+  el.prev.addEventListener("click", () => { unlockAudio(); jump(-1); });
+  el.skip.addEventListener("click", () => { unlockAudio(); jump(1); });
+  el.voice.addEventListener("click", () => {
+    voiceOn = !voiceOn;
+    if (!voiceOn && "speechSynthesis" in window) speechSynthesis.cancel();
+    render();
+  });
+  document.addEventListener("keydown", e => {
+    if (e.code === "Space") { e.preventDefault(); running ? pause() : play(); }
+  });
+  // AirPods / lock-screen play-pause buttons are not wired: Safari only routes them to
+  // <audio>/<video> playback, and hijacking that would interrupt your music.
+
+  el.voiceSelect.addEventListener("change", () => {
+    chosenVoice = voices.find(v => v.name === el.voiceSelect.value) || chosenVoice;
+    try { localStorage.setItem("hiitVoice", chosenVoice.name); } catch (e) {}
+    unlockAudio();
+    say(`Next up, ${EXERCISES[1]}.`); // preview
+  });
+  if ("speechSynthesis" in window) {
+    loadVoices();
+    speechSynthesis.addEventListener?.("voiceschanged", loadVoices);
+    setTimeout(loadVoices, 500); // Safari sometimes fills the list late without firing the event
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>
