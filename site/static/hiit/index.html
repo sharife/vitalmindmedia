@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0f1115">
-<title>HIIT Workout Timer</title>
+<title>HIIT Timer</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -39,6 +39,10 @@
   #wake::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #555; }
   #wake.on::before { background: #3ddc84; }
 
+  #soundBanner { position: fixed; left: 16px; right: 16px; top: max(52px, calc(env(safe-area-inset-top) + 40px));
+    z-index: 10; background: #ffcc33; color: #1a1a1a; font-weight: 700; font-size: 15px; text-align: center;
+    padding: 12px 14px; border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+  #soundBanner[hidden] { display: none; }
   main { flex: 1; width: 100%; max-width: 480px; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 18px; }
 
@@ -85,10 +89,12 @@
 <body class="prep">
 
 <header>
-  <span>HIIT Workout Timer</span>
+  <span>HIIT Timer</span>
   <select id="voiceSelect" aria-label="Voice"></select>
   <span id="wake">Screen lock</span>
 </header>
+
+<div id="soundBanner" hidden>Another app took over the sound. Tap anywhere to turn it back on.</div>
 
 <main>
   <div id="phase">Ready</div>
@@ -175,7 +181,7 @@
     round: $("round"), step: $("step"), total: $("total"), progress: $("progress"),
     bar: $("bar"), play: $("play"), playIcon: $("playIcon"), wake: $("wake"),
     voice: $("voice"), prev: $("prev"), skip: $("skip"), reset: $("reset"),
-    voiceSelect: $("voiceSelect"),
+    voiceSelect: $("voiceSelect"), soundBanner: $("soundBanner"),
   };
   const CIRC = 2 * Math.PI * 52;
   el.bar.style.strokeDasharray = CIRC;
@@ -183,12 +189,39 @@
   const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
   // ---------- AUDIO (Web Audio beeps) ----------
+  // iOS takes audio away from Safari when another app (Tidal, Apple Music) starts playing.
+  // Safari marks the context "interrupted", and sometimes leaves it "running" but silent.
+  // We try to resume on our own; if iOS refuses, a tap anywhere rebuilds the audio engine.
   let ctx = null;
+  let audioStalled = false;
+  let lastCtxTime = 0;
+
+  function newContext() {
+    if (ctx) { try { ctx.close(); } catch (e) {} }
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    ctx.onstatechange = () => { if (started && !finished && ctx.state !== "running") checkAudio(); };
+    lastCtxTime = 0;
+  }
+  function ensureAudio() {
+    if (ctx && ctx.state !== "running" && ctx.state !== "closed") ctx.resume().catch(() => {});
+  }
+  function checkAudio() {
+    if (!ctx || !started || finished) return;
+    ensureAudio();
+    const t0 = ctx.currentTime;
+    setTimeout(() => {
+      const ok = ctx.state === "running" && ctx.currentTime > t0;
+      audioStalled = !ok;
+      el.soundBanner.hidden = ok;
+    }, 500);
+  }
   function unlockAudio() {
     // Let beeps mix with/duck music instead of stopping it (Safari 17+).
     try { if (navigator.audioSession) navigator.audioSession.type = "transient"; } catch (e) {}
-    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === "suspended") ctx.resume();
+    if (!ctx || audioStalled || ctx.state === "closed") newContext();
+    else ensureAudio();
+    audioStalled = false;
+    el.soundBanner.hidden = true;
     decodeClips();
     // iOS: browser speech must be primed from a user gesture. Skipped when recorded clips
     // exist, because touching speechSynthesis at all stops music from other apps.
@@ -200,6 +233,7 @@
   }
   function beep(freq = 880, ms = 150, vol = 0.5) {
     if (!ctx) return;
+    ensureAudio();
     const t = ctx.currentTime;
     const o = ctx.createOscillator();
     const g = ctx.createGain();
@@ -266,6 +300,7 @@
   function playClip(key) {
     const buf = clipBuffers[key];
     if (!buf || !ctx) return;
+    ensureAudio();
     if (currentClip) { try { currentClip.stop(); } catch (e) {} }
     const src = ctx.createBufferSource();
     src.buffer = buf;
@@ -351,9 +386,21 @@
     // The lock is dropped automatically when the tab is hidden; re-acquire on return.
     if (document.visibilityState === "visible" && started && !finished) {
       requestWake();
-      if (ctx && ctx.state === "suspended") ctx.resume();
+      checkAudio();
     }
   });
+  window.addEventListener("pageshow", checkAudio);
+  window.addEventListener("focus", checkAudio);
+  // Any tap restores sound if iOS wouldn't let us resume on our own.
+  document.addEventListener("pointerdown", () => {
+    if (started && ctx && (audioStalled || ctx.state !== "running")) unlockAudio();
+  }, true);
+  // Catch the "running but silent" case: the audio clock stops advancing.
+  setInterval(() => {
+    if (!ctx || !started || finished || document.visibilityState !== "visible") return;
+    if (ctx.state !== "running" || ctx.currentTime === lastCtxTime) checkAudio();
+    lastCtxTime = ctx.currentTime;
+  }, 2000);
 
   // ---------- CUES ----------
   function cueSegmentStart(seg) {
